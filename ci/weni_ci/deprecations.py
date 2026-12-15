@@ -6,16 +6,6 @@ only shrinks: the spec that replaces the API removes the entry. A new emitter
 is not added here; it fails the run.
 """
 
-# RemovedInDjango40Warning from django.conf.urls.url(), stacklevel 2, so the
-# warning is attributed to the urls module that calls it.
-_URL_MODULES = (
-    "weni.analytics_api.urls",
-    "weni.ticketer_queues.urls",
-    "weni.s3.urls",
-    "weni.channel_stats.urls",
-    "weni.auth.urls",
-)
-
 # RemovedInDjango41Warning for default_app_config. Django attributes it to
 # django.apps.registry; only the message names the app.
 _DEFAULT_APP_CONFIGS = (
@@ -34,16 +24,6 @@ _DEFAULT_APP_CONFIGS = (
 )
 
 KNOWN_DEPRECATIONS = tuple(
-    {
-        "category": "RemovedInDjango40Warning",
-        "module": r"^%s$" % module.replace(".", r"\."),
-        "reason": (
-            "%s calls django.conf.urls.url(). A later spec replaces it with "
-            "re_path or path and removes this entry." % module
-        ),
-    }
-    for module in _URL_MODULES
-) + tuple(
     {
         "category": "RemovedInDjango41Warning",
         "message": r"^'%s' defines default_app_config" % app.replace(".", r"\."),
