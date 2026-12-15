@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- Replace django.conf.urls.url with django.urls.re_path and remove default_app_config. Route matching and app configuration are unchanged on Django 3.2.
+
 ## [2.13.2] - 2026-11-06
 - fix: sign Zendesk file callback downloads
 
