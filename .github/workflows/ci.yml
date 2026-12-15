@@ -1,0 +1,205 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      flows_ref:
+        description: Flows git ref to test against
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLOWS_REF_DEFAULT: main
+  # Named ceilings. timeout-minutes below repeats the same integers because
+  # Actions does not reliably accept fromJSON(env.*) for that field.
+  LINT_TIMEOUT_MINUTES: "15"
+  TESTS_TIMEOUT_MINUTES: "60"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Resolve comparison refs
+        id: refs
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "base=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+            echo "head=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "base=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+            echo "head=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reject a missing base
+        shell: bash
+        run: |
+          BASE="${{ steps.refs.outputs.base }}"
+          echo "LINT_TIMEOUT_MINUTES=${LINT_TIMEOUT_MINUTES}"
+          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "Base SHA is the all-zero SHA"
+            exit 1
+          fi
+          git cat-file -e "${BASE}^{commit}" || {
+            echo "Base ${BASE} is not in the fetched history"
+            exit 1
+          }
+
+      - name: Install pre-commit
+        run: pip install pre-commit==2.20.0
+
+      - name: Run hooks on the changed files
+        shell: bash
+        run: |
+          pre-commit run --from-ref "${{ steps.refs.outputs.base }}" --to-ref "${{ steps.refs.outputs.head }}"
+
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      python-version: "3.11"
+      postgis-version: "3.5"
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: rapidpro-apps
+
+      - name: Checkout Flows
+        uses: actions/checkout@v4
+        with:
+          repository: weni-ai/flows
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.flows_ref || env.FLOWS_REF_DEFAULT }}
+          path: flows
+
+      - name: Print Flows commit
+        working-directory: flows
+        run: |
+          echo "FLOWS_REF=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.flows_ref || env.FLOWS_REF_DEFAULT }}"
+          echo "FLOWS_SHA=$(git rev-parse HEAD)"
+          echo "TESTS_TIMEOUT_MINUTES=${TESTS_TIMEOUT_MINUTES}"
+
+      - name: Install PostgreSQL and PostGIS
+        uses: nyaruka/postgis-action@v2.1.0
+        with:
+          postgresql version: "15"
+          postgis version: ${{ env.postgis-version }}
+          postgresql db: temba
+          postgresql user: temba
+          postgresql password: temba
+          postgresql arguments: "--jit=off"
+
+      - name: Install Linux packages
+        run: |
+          sudo apt update
+          sudo apt install -y --no-install-recommends libgdal-dev gettext libmagic1
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.python-version }}
+
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: 2.2.0
+          virtualenvs-in-project: true
+
+      - name: Cache Poetry virtualenv
+        uses: actions/cache@v4
+        with:
+          path: flows/.venv
+          key: venv-${{ runner.os }}-${{ env.python-version }}-${{ hashFiles('flows/poetry.lock') }}
+          restore-keys: |
+            venv-${{ runner.os }}-${{ env.python-version }}-
+
+      - name: Install Flows dependencies
+        working-directory: flows
+        run: |
+          poetry add git+https://github.com/noumar/iso639.git
+          poetry install
+
+      - name: Install this checkout over the PyPI copy
+        working-directory: flows
+        run: poetry run pip install --no-deps --force-reinstall "${GITHUB_WORKSPACE}/rapidpro-apps"
+
+      - name: Install guard
+        working-directory: flows
+        env:
+          CHECKOUT: ${{ github.workspace }}/rapidpro-apps
+        run: |
+          poetry run python - <<'PY'
+          import glob
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from urllib.parse import unquote, urlparse
+
+          import django
+
+          matches = glob.glob(".venv/lib/python3.11/site-packages/weni_rp_apps-*.dist-info/direct_url.json")
+          if len(matches) != 1:
+              sys.exit("expected one direct_url.json, found %s" % matches)
+          body = Path(matches[0]).read_text()
+          print(body)
+          print("django.get_version()=%s" % django.get_version())
+          data = json.loads(body)
+          url = data.get("url", "")
+          if not url.startswith("file://"):
+              sys.exit("direct_url url is not a file URL: %s" % url)
+          got = Path(unquote(urlparse(url).path)).resolve()
+          want = Path(os.environ["CHECKOUT"]).resolve()
+          if got != want:
+              sys.exit("installed from %s, expected %s" % (got, want))
+          if data.get("dir_info", {}).get("editable"):
+              sys.exit("editable install is not accepted")
+          PY
+
+      - name: Link dev settings
+        working-directory: flows
+        run: ln -sfn settings.py.dev temba/settings.py
+
+      - name: Migrate and run the weni suite
+        working-directory: flows
+        env:
+          PYTHONPATH: ${{ github.workspace }}/rapidpro-apps/ci
+          DJANGO_SETTINGS_MODULE: weni_ci.settings
+        run: |
+          poetry run python manage.py migrate
+          poetry run python manage.py test --keepdb --noinput --verbosity=2
