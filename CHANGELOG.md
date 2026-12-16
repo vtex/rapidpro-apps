@@ -5,6 +5,21 @@
 ## [2.12.0] - 2026-08-21
 - Dual-publish recent activities to ChangeHistory
 
+## [2.13.2] - 2026-11-06
+- fix: sign Zendesk file callback downloads
+
+## [2.13.1] - 2026-11-05
+- Publish ChangeHistory DELETE on flow, channel and trigger deletion
+- Send previous and current name on ChangeHistory rename events
+- Publish ChangeHistory DEACTIVATE/ACTIVATE on flow and trigger archive/restore (requires weni-commons 1.7.0)
+
+## [2.13.0] - 2026-10-27
+- feature: adding update api for external channels
+
+## [2.12.0] - 2026-10-15
+- Dual-publish recent activities to ChangeHistory
+- Publish ChangeHistory UPDATE on flow editor saves and fix Trigger notifications
+
 ## [2.11.2] - 2026-09-25
 - fix pypi publish pipeline
 
