@@ -2,6 +2,10 @@
 - Remove gRPC apps, handlers, tests and related dependencies
 - Publish ChangeHistory UPDATE on flow editor saves and fix Trigger notifications
 
+### Changed
+
+- Replace django.conf.urls.url with django.urls.re_path and remove default_app_config. Route matching and app configuration are unchanged on Django 3.2.
+
 ## [2.12.0] - 2026-08-21
 - Dual-publish recent activities to ChangeHistory
 
